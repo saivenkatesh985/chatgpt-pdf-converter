@@ -233,25 +233,24 @@ def translate_text(text: str, dest_lang_code: str) -> str:
     if not HAS_TRANSLATOR or not text.strip():
         return text
     try:
-        translator = GoogleTranslator(source='auto', target=dest_lang_code)
+        translator = GoogleTranslator(source="auto", target=dest_lang_code)
         if len(text) > 4000:
             chunks = [text[i:i+4000] for i in range(0, len(text), 4000)]
             translated_chunks = [translator.translate(c) for c in chunks]
             return "".join(translated_chunks)
-        else:
-            return translator.translate(text)
+        return translator.translate(text)
     except Exception as e:
         print(f"Translation error: {e}")
         return text
 
 
 def parse_math_expression_blocks(text: str) -> str:
-    text = text.replace(r'\tilde{[f}', 'f').replace(r'\tilde{f}', 'f')
-    text = text.replace(r'\rightarrow', ' → ').replace(r'\to', ' → ')
-    text = re.sub(r'\\text\{([^}]+)\}', r'\1', text)
+    text = text.replace(r"\tilde{[f}", "f").replace(r"\tilde{f}", "f")
+    text = text.replace(r"\rightarrow", " → ").replace(r"\to", " → ")
+    text = re.sub(r"\\text\{([^}]+)\}", r"\1", text)
 
     def boxed_replacer(match):
-        formula = match.group(1).replace(r'\text{', '').replace('}', '')
+        formula = match.group(1).replace(r"\text{", "").replace("}", "")
         return f'''
         <div style="font-family: Consolas, Monaco, monospace; background: rgba(37, 99, 235, 0.08);
                     border: 1px solid #2563eb; padding: 8px 14px; margin: 10px 0;
@@ -259,8 +258,8 @@ def parse_math_expression_blocks(text: str) -> str:
             {formula}
         </div>
         '''
-    text = re.sub(r'\[\s*\\boxed\{([^}]+)\}\s*\]', boxed_replacer, text)
-    text = re.sub(r'\\boxed\{([^}]+)\}', r'\1', text)
+    text = re.sub(r"\[\s*\\boxed\{([^}]+)\}\s*\]", boxed_replacer, text)
+    text = re.sub(r"\\boxed\{([^}]+)\}", r"\1", text)
     return text
 
 
@@ -268,13 +267,13 @@ def parse_custom_tags_and_flowcharts(text: str) -> str:
     text = strip_quiz_dsl(text)
     text = parse_math_expression_blocks(text)
     text = re.sub(
-        r'<icon[^>]*/>',
+        r"<icon[^>]*/>",
         '<div style="text-align: center; font-weight: bold; margin: 4px 0;">⬇️</div>',
         text,
     )
-    text = re.sub(r'</?box[^>]*>', '', text)
+    text = re.sub(r"</?box[^>]*>", "", text)
     text = re.sub(
-        r'<text[^>]*>(.*?)</text>',
+        r"<text[^>]*>(.*?)</text>",
         r'<div style="margin: 4px 0;">\1</div>',
         text,
         flags=re.DOTALL | re.IGNORECASE,
@@ -440,12 +439,19 @@ def generate_study_revision_sheet(chat_sections) -> str:
             if msg["role"] == "ChatGPT":
                 lines = msg["text"].split("\n")
                 for line in lines:
-                    if line.strip().startswith(("* ", "- ", "1. ", "• ")) or "define" in line.lower() or "key" in line.lower() or "important" in line.lower():
+                    if (
+                        line.strip().startswith(("* ", "- ", "1. ", "• "))
+                        or "define" in line.lower()
+                        or "key" in line.lower()
+                        or "important" in line.lower()
+                    ):
                         if len(line.strip()) > 10 and line.strip() not in revision_items:
                             revision_items.append(line.strip())
 
     if not revision_items:
-        revision_items = ["No key definitions or flashcard items automatically detected. General review of conversation recommended."]
+        revision_items = [
+            "No key definitions or flashcard items automatically detected. General review of conversation recommended."
+        ]
 
     items_html = "".join([f"<li>{item}</li>" for item in revision_items[:25]])
     return f"""
@@ -467,8 +473,8 @@ def build_pdf_document(full_html: str, margin_val: int) -> bytes:
                 "--disable-gpu",
                 "--no-sandbox",
                 "--disable-setuid-sandbox",
-                "--disable-dev-shm-usage"
-            ]
+                "--disable-dev-shm-usage",
+            ],
         )
         page = browser.new_page()
         page.set_content(full_html, wait_until="load")
@@ -813,7 +819,7 @@ def convert_chats_to_docx(
 
     effective_wm = footer_wm if include_wm else ""
     if effective_wm:
-        clean_wm = re.sub(r'<[^>]*?>', '', effective_wm).strip()
+        clean_wm = re.sub(r"<[^>]*?>", "", effective_wm).strip()
         if clean_wm:
             r_wm = p.add_run(clean_wm)
             r_wm.font.size = Pt(8.5)
@@ -1209,7 +1215,7 @@ with tab_download:
                                     if m["role"] == "ChatGPT":
                                         summary_corpus += m["text"][:300] + ". "
 
-                            tts = gTTS(text=summary_corpus[:3500], lang='en', slow=False)
+                            tts = gTTS(text=summary_corpus[:3500], lang="en", slow=False)
                             audio_tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".mp3")
                             tts.save(audio_tmp.name)
 
