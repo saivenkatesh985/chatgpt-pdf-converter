@@ -93,15 +93,14 @@ with st.sidebar.expander("📌 Document & Branding", expanded=True):
     watermark_opacity = st.slider(
         "Watermark Opacity (%)", min_value=1, max_value=15, value=4, step=1
     )
-    
-    include_footer_wm = st.checkbox("Include Bottom Footer Watermark", value=False)
+
+    include_footer_wm = st.checkbox("Include Bottom Footer Watermark", value=True)
     footer_watermark_text = st.text_input(
-        "Bottom Footer Watermark Text", 
+        "Bottom Footer Watermark Text",
         value="Exported by <a href='https://chatgpt-pdf-converter.streamlit.app' target='_blank' style='color: inherit; text-decoration: underline;'>ChatGPT Studio Pro</a>"
     )
 
 with st.sidebar.expander("🌐 Advanced Features & Toggles", expanded=True):
-    # Multi-Language Translation
     enable_translation = st.checkbox("Enable Live Translation", value=False)
     target_language = st.selectbox(
         "Target Language",
@@ -114,15 +113,14 @@ with st.sidebar.expander("🌐 Advanced Features & Toggles", expanded=True):
     }
 
     st.markdown("---")
-    # Clean On/Off Toggles for Study Revision & Custom Notes
     enable_study_revision = st.toggle(
-        "📚 Study Notes & Flashcards Auto-Append", 
+        "📚 Study Notes & Flashcards Auto-Append",
         value=False,
         help="Scans chat content for definitions and key tips to build a summary sheet at the end."
     )
-    
+
     enable_custom_notes = st.toggle(
-        "📝 Custom Note Injector", 
+        "📝 Custom Note Injector",
         value=False,
         help="Enables the manager to insert personal markdown notes between conversation turns."
     )
@@ -218,6 +216,19 @@ def clean_assistant_text(text: str) -> str:
     return pattern.sub("", text).strip()
 
 
+def strip_quiz_dsl(text: str) -> str:
+    # Remove embedded DSL state blocks and control directives that leak into exports
+    text = re.sub(r"\{@body[\s\S]*?(?=\n(?:simple|prepare google form|script|#|$))", "", text)
+    text = re.sub(r"\{(?:#each|/each|#if|:else|/if)[^}]*\}", "", text)
+    text = re.sub(
+        r"</?(?:radio-group|radio|row|divider|title|button)[^>]*>",
+        "",
+        text,
+        flags=re.IGNORECASE,
+    )
+    return text
+
+
 def translate_text(text: str, dest_lang_code: str) -> str:
     if not HAS_TRANSLATOR or not text.strip():
         return text
@@ -242,8 +253,8 @@ def parse_math_expression_blocks(text: str) -> str:
     def boxed_replacer(match):
         formula = match.group(1).replace(r'\text{', '').replace('}', '')
         return f'''
-        <div style="font-family: Consolas, Monaco, monospace; background: rgba(37, 99, 235, 0.08); 
-                    border: 1px solid #2563eb; padding: 8px 14px; margin: 10px 0; 
+        <div style="font-family: Consolas, Monaco, monospace; background: rgba(37, 99, 235, 0.08);
+                    border: 1px solid #2563eb; padding: 8px 14px; margin: 10px 0;
                     border-radius: 6px; font-weight: bold; text-align: center; font-size: 1.05em;">
             {formula}
         </div>
@@ -254,10 +265,20 @@ def parse_math_expression_blocks(text: str) -> str:
 
 
 def parse_custom_tags_and_flowcharts(text: str) -> str:
+    text = strip_quiz_dsl(text)
     text = parse_math_expression_blocks(text)
-    text = re.sub(r'<icon[^>]*/>', '<div style="text-align: center; font-weight: bold; margin: 4px 0;">⬇️</div>', text)
+    text = re.sub(
+        r'<icon[^>]*/>',
+        '<div style="text-align: center; font-weight: bold; margin: 4px 0;">⬇️</div>',
+        text,
+    )
     text = re.sub(r'</?box[^>]*>', '', text)
-    text = re.sub(r'<text[^>]*>(.*?)</text>', r'<div style="margin: 4px 0;">\1</div>', text, flags=re.DOTALL | re.IGNORECASE)
+    text = re.sub(
+        r'<text[^>]*>(.*?)</text>',
+        r'<div style="margin: 4px 0;">\1</div>',
+        text,
+        flags=re.DOTALL | re.IGNORECASE,
+    )
     return text
 
 
@@ -303,7 +324,7 @@ def scrape_single_chat(url: str, apply_filter: bool, target_lang: str = None) ->
                     content = message.get("content", {})
                     content_parts = content.get("parts", [])
                     extracted_texts = []
-                    
+
                     metadata = message.get("metadata", {})
                     dalle_data = metadata.get("dalle", {})
                     if dalle_data and dalle_data.get("gen_image_url"):
@@ -315,8 +336,8 @@ def scrape_single_chat(url: str, apply_filter: bool, target_lang: str = None) ->
                             extracted_texts.append(p)
                         elif isinstance(p, dict):
                             img_url = (
-                                p.get("url") 
-                                or p.get("file_url") 
+                                p.get("url")
+                                or p.get("file_url")
                                 or p.get("download_url")
                                 or metadata.get("image_url")
                             )
@@ -329,20 +350,16 @@ def scrape_single_chat(url: str, apply_filter: bool, target_lang: str = None) ->
                                 extracted_texts.append(f"\n\n![Image/Attachment]({img_url})\n\n")
                             elif "text" in p:
                                 extracted_texts.append(str(p["text"]))
-                                
+
                     text_content = "".join(extracted_texts)
                     text_content = re.sub(r".*?", "", text_content)
-
-                    # --- CLEANING FILTERS ---
                     text_content = re.sub(r"!\[.*?\]\(.*?\)", "", text_content)
                     text_content = re.sub(
                         r"(?:the\s+output\s+of\s+this\s+plugin\s+was\s+redacted\.?|reference:\s*operating\s+system\s+concepts[^.\n]*\.)",
                         "",
                         text_content,
-                        flags=re.IGNORECASE
-                    )
-                    text_content = text_content.strip()
-                    # ------------------------
+                        flags=re.IGNORECASE,
+                    ).strip()
 
                     if text_content.strip():
                         role_label = "User" if author == "user" else "ChatGPT"
@@ -455,7 +472,7 @@ def build_pdf_document(full_html: str, margin_val: int) -> bytes:
         )
         page = browser.new_page()
         page.set_content(full_html, wait_until="load")
-        
+
         with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as tmp:
             temp_path = tmp.name
 
@@ -499,6 +516,7 @@ def build_html_document(
     watermark: str,
     watermark_alpha: float,
     footer_wm: str,
+    include_footer_wm: bool,
     include_page_nos: bool,
     custom_css: str,
     include_study_sheet: bool,
@@ -538,14 +556,9 @@ def build_html_document(
     highlight_theme = code_theme_map.get(code_theme_name, "github")
 
     font_map = {
-        "Sans-serif": (
-            '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica,'
-            " Arial, sans-serif"
-        ),
+        "Sans-serif": '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif',
         "Serif": 'Georgia, Cambria, "Times New Roman", Times, serif',
-        "Monospace": (
-            'Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace'
-        ),
+        "Monospace": 'Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
     }
     chosen_font = font_map.get(font_style, font_style)
 
@@ -556,22 +569,13 @@ def build_html_document(
     }
     chosen_radius = radius_map.get(block_radius, "6px")
     chosen_padding = f"{margin_val}mm"
-    box_shadow_css = (
-        "box-shadow: 0 4px 12px rgba(0,0,0,0.06);" if shadow_enabled else ""
-    )
-    
-    ist_time = datetime.datetime.utcnow() + datetime.timedelta(hours=5, minutes=30)
-    timestamp_str = (
-        ist_time.strftime("%Y-%m-%d %H:%M IST")
-        if show_timestamp
-        else ""
-    )
+    box_shadow_css = "box-shadow: 0 4px 12px rgba(0,0,0,0.06);" if shadow_enabled else ""
 
+    ist_time = datetime.datetime.utcnow() + datetime.timedelta(hours=5, minutes=30)
+    timestamp_str = ist_time.strftime("%Y-%m-%d %H:%M IST") if show_timestamp else ""
     timestamp_html = (
-        f'<div style="font-size: 0.55em; font-weight: normal; opacity: 0.7;'
-        f' margin-top: 4px;">Exported on: {timestamp_str}</div>'
-        if show_timestamp
-        else ""
+        f'<div style="font-size: 0.55em; font-weight: normal; opacity: 0.7; margin-top: 4px;">Exported on: {timestamp_str}</div>'
+        if show_timestamp else ""
     )
 
     header_html = (
@@ -581,42 +585,33 @@ def build_html_document(
         {timestamp_html}
     </div>
     '''
-        if (show_header_title and custom_title.strip())
-        else ""
+        if (show_header_title and custom_title.strip()) else ""
     )
 
     toc_html = ""
     if include_toc and len(active_sections) > 1:
         toc_items = "".join([
-            f'<li><a href="#section-{idx}" style="color: {chosen_accent};'
-            f' text-decoration: none;">{sec_title}</a></li>'
+            f'<li><a href="#section-{idx}" style="color: {chosen_accent}; text-decoration: none;">{sec_title}</a></li>'
             for idx, (sec_title, _) in enumerate(active_sections)
         ])
         toc_html = f'''
         <div style="background-color: {code_bg}; border: 1px solid {border_color}; padding: 16px 20px; border-radius: 8px; margin-bottom: 30px;">
             <div style="font-weight: bold; margin-bottom: 8px; font-size: 1.1em;">📑 Table of Contents</div>
-            <ul style="margin: 0; padding-left: 20px;">
-                {toc_items}
-            </ul>
+            <ul style="margin: 0; padding-left: 20px;">{toc_items}</ul>
         </div>
         '''
 
     watermark_html = (
         f'''
-    <div style="position: fixed; top: 50%; left: 50%; transform:'''
-        " translate(-50%, -50%) rotate(-30deg); font-size: 5rem; font-weight:"
-        f" bold; color: {text_color}; opacity: {watermark_alpha};"
-        ' pointer-events: none; z-index: 9999; white-space: nowrap;">'
-        f" {watermark}"
-        " </div>"
-    ) if watermark else ""
+    <div style="position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%) rotate(-30deg); font-size: 5rem; font-weight: bold; color: {text_color}; opacity: {watermark_alpha}; pointer-events: none; z-index: 9999; white-space: nowrap;">
+        {watermark}
+    </div>
+    '''
+        if watermark else ""
 
     page_bottom_right_content = (
-        '"Page " counter(page) " of " counter(pages)'
-        if include_page_nos
-        else '""'
+        '"Page " counter(page) " of " counter(pages)' if include_page_nos else '""'
     )
-
     page_num_css = f'''
     @page {{
         @bottom-right {{
@@ -629,17 +624,17 @@ def build_html_document(
 
     footer_wm_html = (
         f'''
-        <div style="margin-top: 50px; padding-top: 15px; border-top: 1px solid {border_color}; font-size: 0.85em; text-align: center; color: {text_color}; opacity: 0.8;">
+        <footer style="margin-top: 40px; padding-top: 14px; border-top: 1px solid {border_color}; font-size: 0.85em; text-align: center; color: {text_color}; opacity: 0.85;">
             {footer_wm}
-        </div>
+        </footer>
         '''
-    ) if footer_wm else ""
+        if (include_footer_wm and footer_wm and footer_wm.strip()) else ""
+    )
 
     divider_html = (
-        f'''<hr style="border: none; border-top: 1px solid {border_color};'''
-        ' margin: 24px 0;" />'
-    ) if show_dividers else ""
-
+        f'<hr style="border: none; border-top: 1px solid {border_color}; margin: 24px 0;" />'
+        if show_dividers else ""
+    )
     is_chat_bubbles = layout_view_style == "Modern Chat Bubbles"
 
     document_body_html = ""
@@ -654,7 +649,6 @@ def build_html_document(
             '''
         for msg in messages:
             role = msg["role"]
-            
             if global_msg_idx in injected_notes_dict and injected_notes_dict[global_msg_idx].strip():
                 note_content = injected_notes_dict[global_msg_idx]
                 document_body_html += f'''
@@ -704,12 +698,12 @@ def build_html_document(
 
     footer_html = (
         f'''
-    <div style="margin-top: 40px; padding-top: 15px; border-top: 1px dashed'''
-        f" {border_color}; font-size: 0.85em; text-align: center; color:"
-        f' {text_color}; opacity: 0.8;">'
-        f" {footer_text}"
-        " </div>"
-    ) if footer_text else ""
+    <div style="margin-top: 32px; padding-top: 12px; border-top: 1px dashed {border_color}; font-size: 0.85em; text-align: center; color: {text_color}; opacity: 0.8;">
+        {footer_text}
+    </div>
+    '''
+        if footer_text else ""
+    )
 
     full_html = f'''
     <!DOCTYPE html>
@@ -743,7 +737,7 @@ def build_html_document(
                 word-wrap: break-word;
                 overflow-wrap: break-word;
             }}
-            body *, p, span, h1, h2, h3, h4, h5, h6, li, td, th, strong, b, em, div {{
+            body *, p, span, h1, h2, h3, h4, h5, h6, li, td, th, strong, b, em, div, footer {{
                 color: {text_color} !important;
                 font-family: {chosen_font} !important;
             }}
@@ -768,7 +762,7 @@ def build_html_document(
             {toc_html}
             {document_body_html}
             {footer_html}
-            {footer_wm_html if include_footer_wm else ""}
+            {footer_wm_html}
         </div>
     </body>
     </html>
@@ -815,17 +809,19 @@ def convert_chats_to_docx(
     section = doc.sections[0]
     footer = section.footer
     p = footer.paragraphs[0]
+    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
 
     effective_wm = footer_wm if include_wm else ""
     if effective_wm:
-        clean_wm = re.sub(r'<[^>]*?>', '', effective_wm)
-        r_wm = p.add_run(clean_wm)
-        r_wm.font.size = Pt(8.5)
-        r_wm.font.color.rgb = RGBColor(120, 120, 120)
-        if include_page_nos:
-            p.add_run("\t\t")
+        clean_wm = re.sub(r'<[^>]*?>', '', effective_wm).strip()
+        if clean_wm:
+            r_wm = p.add_run(clean_wm)
+            r_wm.font.size = Pt(8.5)
+            r_wm.font.color.rgb = RGBColor(120, 120, 120)
 
     if include_page_nos:
+        if effective_wm:
+            p.add_run("  |  ")
         r_page = p.add_run("Page ")
         r_page.font.size = Pt(8.5)
         r_page.font.color.rgb = RGBColor(120, 120, 120)
@@ -914,15 +910,13 @@ with tab_input:
         if share_url_single.strip():
             urls = [share_url_single.strip()]
 
-    else:  # Bulk Links (Multiple)
+    else:
         share_urls_textarea = st.text_area(
             "ChatGPT Share Links (Paste one link per line)",
-            placeholder=(
-                "https://chatgpt.com/share/...\nhttps://chatgpt.com/g/.../shared/c/..."
-            ),
+            placeholder="https://chatgpt.com/share/...\nhttps://chatgpt.com/g/.../shared/c/...",
             height=90,
         )
-        
+
         col_load, col_clear = st.columns([2, 5])
         with col_load:
             if st.button("📥 Load Links into Reorder Manager", key="load_bulk"):
@@ -945,7 +939,7 @@ with tab_input:
                     "Title": st.column_config.TextColumn("Section Title")
                 }
             )
-            
+
             try:
                 sorted_links = sorted(edited_df, key=lambda x: int(x.get("Position", 1)))
             except Exception:
@@ -1041,13 +1035,11 @@ with tab_custom:
                 options=list(range(len(flat_messages_list))),
                 format_func=lambda i: f"Before [{flat_messages_list[i]['role']}] {flat_messages_list[i]['text'][:45]}..."
             )
-            
             note_text_input = st.text_area("Custom Note Content (Markdown supported)", placeholder="Type your personal note or comment here...")
-            
             if st.button("➕ Inject Note at Position"):
                 st.session_state.injected_notes[selected_idx_for_note] = note_text_input
                 st.success("Note successfully added! It will appear in the live preview.")
-                
+
             if st.session_state.injected_notes:
                 st.markdown("##### Current Injected Notes:")
                 for idx, ntext in list(st.session_state.injected_notes.items()):
@@ -1096,6 +1088,7 @@ with tab_preview:
             watermark_text,
             watermark_opacity / 100.0,
             footer_watermark_text,
+            include_footer_wm,
             show_page_numbers,
             custom_css_injection,
             enable_study_revision,
@@ -1117,9 +1110,7 @@ with tab_download:
         with col_d1:
             if st.button("🚀 Generate & Download File Now", type="primary"):
                 try:
-                    base_filename = output_filename.strip()
-                    if not base_filename:
-                        base_filename = "chat_export"
+                    base_filename = output_filename.strip() or "chat_export"
 
                     current_html = build_html_document(
                         st.session_state.chat_sections,
@@ -1148,6 +1139,7 @@ with tab_download:
                         watermark_text,
                         watermark_opacity / 100.0,
                         footer_watermark_text,
+                        include_footer_wm,
                         show_page_numbers,
                         custom_css_injection,
                         enable_study_revision,
@@ -1189,7 +1181,7 @@ with tab_download:
                             file_data = md_text.encode("utf-8")
                             mime_type = "text/markdown"
                             final_name = f"{base_filename}.md"
-                    else:  # HTML
+                    else:
                         with st.spinner("Generating HTML file..."):
                             file_data = current_html.encode("utf-8")
                             mime_type = "text/html"
@@ -1220,7 +1212,7 @@ with tab_download:
                             tts = gTTS(text=summary_corpus[:3500], lang='en', slow=False)
                             audio_tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".mp3")
                             tts.save(audio_tmp.name)
-                            
+
                             with open(audio_tmp.name, "rb") as af:
                                 audio_bytes = af.read()
                             os.remove(audio_tmp.name)
