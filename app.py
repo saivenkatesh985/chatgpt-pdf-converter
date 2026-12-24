@@ -608,12 +608,10 @@ def build_html_document(
         '''
 
     watermark_html = (
-        f'''
-    <div style="position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%) rotate(-30deg); font-size: 5rem; font-weight: bold; color: {text_color}; opacity: {watermark_alpha}; pointer-events: none; z-index: 9999; white-space: nowrap;">
-        {watermark}
-    </div>
-    '''
-        if watermark else ""
+        f'<div style="position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%) rotate(-30deg); font-size: 5rem; font-weight: bold; color: {text_color}; opacity: {watermark_alpha}; pointer-events: none; z-index: 9999; white-space: nowrap;">{watermark}</div>'
+        if watermark
+        else ""
+    )
 
     page_bottom_right_content = (
         '"Page " counter(page) " of " counter(pages)' if include_page_nos else '""'
