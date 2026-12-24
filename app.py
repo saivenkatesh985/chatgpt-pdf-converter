@@ -263,6 +263,18 @@ def _fix_single_svg_block(svg_markup: str) -> str:
         root = ET.fromstring(cleaned)
         changed = False
         for parent in root.iter():
+            tag_parent = parent.tag.split("}")[-1].lower()
+            if tag_parent == "rect":
+                parent.set("fill", "none")
+                parent.set("stroke", "currentColor")
+                sw = parent.get("stroke-width")
+                try:
+                    if sw is None or float(sw) < 2.0:
+                        parent.set("stroke-width", "2")
+                        changed = True
+                except ValueError:
+                    parent.set("stroke-width", "2")
+                    changed = True
             for child in list(parent):
                 tag_name = child.tag.split("}")[-1].lower()
                 if tag_name == "div":
@@ -286,23 +298,23 @@ def _fix_single_svg_block(svg_markup: str) -> str:
     except ET.ParseError:
         pass
 
-    return re.sub(
+    fallback = re.sub(
         r"<div[^>]*>(.*?)</div>",
         rf'<text x="{cx}" y="{cy}" dominant-baseline="middle" text-anchor="middle" fill="currentColor" font-size="13">\1</text>',
         cleaned,
         flags=re.DOTALL | re.IGNORECASE,
     )
+    fallback = re.sub(r'<rect([^>]*?)fill="[^"]*"', r'<rect\1fill="none"', fallback, flags=re.IGNORECASE)
+    return fallback
 
 
 def unwrap_svg_fences_and_entities(text: str) -> str:
-    # Unwrap fenced ```svg / ```html blocks that contain <svg>
     text = re.sub(
         r"```(?:svg|html|xml)?\s*(<svg\b[\s\S]*?</svg>)\s*```",
         r"\1",
         text,
         flags=re.IGNORECASE,
     )
-    # Unescape HTML-encoded <svg>...</svg> blocks
     text = re.sub(
         r"&lt;svg\b[\s\S]*?&lt;/svg&gt;",
         lambda m: html.unescape(m.group(0)),
@@ -322,15 +334,30 @@ def normalize_svg_markup(text: str) -> str:
     )
 
 
+def _format_inline_bold(fragment: str) -> str:
+    return re.sub(r"\*\*([^*]+?)\*\*", r"<strong>\1</strong>", fragment)
+
+
 def normalize_rendered_html_svgs(rendered_html: str) -> str:
-    # Handle <pre><code>&lt;svg...&lt;/svg&gt;</code></pre> produced by Markdown
+    def _replace_pre_svg(match):
+        inner = html.unescape(match.group(1))
+        normalized = normalize_svg_markup(inner)
+        return _format_inline_bold(normalized)
+
     rendered_html = re.sub(
-        r"<pre><code[^>]*>\s*(&lt;svg\b[\s\S]*?&lt;/svg&gt;)\s*</code></pre>",
-        lambda m: normalize_svg_markup(html.unescape(m.group(1))),
+        r"<pre><code[^>]*>\s*(&lt;svg\b[\s\S]*?&lt;/svg&gt;[\s\S]*?)\s*</code></pre>",
+        _replace_pre_svg,
         rendered_html,
         flags=re.IGNORECASE,
     )
-    return normalize_svg_markup(rendered_html)
+    rendered_html = normalize_svg_markup(rendered_html)
+    rendered_html = re.sub(
+        r"(</svg>)(\s*(?:<br\s*/?>|\n)*\s*)(\*\*[^<]+?\*\*)",
+        lambda m: m.group(1) + m.group(2) + _format_inline_bold(m.group(3)),
+        rendered_html,
+        flags=re.IGNORECASE,
+    )
+    return rendered_html
 
 
 def translate_text(text: str, dest_lang_code: str) -> str:
@@ -854,10 +881,13 @@ def build_html_document(
             }}
             svg, svg text {{
                 color: {text_color} !important;
-                fill: currentColor;
+                fill: currentColor !important;
             }}
             svg rect, svg path, svg circle, svg ellipse, svg polygon, svg polyline, svg line {{
-                stroke: currentColor;
+                stroke: currentColor !important;
+            }}
+            svg rect {{
+                fill: none !important;
             }}
             h1, h2, h3, h4 {{ font-weight: bold; margin-top: 24px; margin-bottom: 12px; }}
             p {{ margin-top: 0; margin-bottom: {paragraph_spacing}px; }}
