@@ -2,6 +2,7 @@ import datetime
 import os
 import re
 import tempfile
+import xml.etree.ElementTree as ET
 import markdown
 import requests
 import streamlit as st
@@ -225,18 +226,64 @@ def strip_quiz_dsl(text: str) -> str:
         text,
         flags=re.IGNORECASE,
     )
-    return text
-
-
-def normalize_svg_markup(text: str) -> str:
-    text = re.sub(r"\bstrokeWidth=", "stroke-width=", text)
     text = re.sub(
-        r"(<svg\b[^>]*>.*?)<div[^>]*>(.*?)</div>(.*?</svg>)",
-        r'\1<text x="50%" y="55%" dominant-baseline="middle" text-anchor="middle" fill="currentColor">\2</text>\3',
+        r"<badge[^>]*>(.*?)</badge>",
+        r'<span style="display:inline-block;padding:2px 8px;border-radius:999px;font-size:0.8em;font-weight:600;background:rgba(16,163,127,0.14);border:1px solid rgba(16,163,127,0.4);">\1</span>',
         text,
         flags=re.DOTALL | re.IGNORECASE,
     )
     return text
+
+
+def _fix_single_svg_block(svg_markup: str) -> str:
+    cleaned = re.sub(r"\bstrokeWidth=", "stroke-width=", svg_markup)
+    cleaned = re.sub(r"\btextAnchor=", "text-anchor=", cleaned)
+    cleaned = re.sub(r"\bfontSize=", "font-size=", cleaned)
+    cleaned = re.sub(r"\bdominantBaseline=", "dominant-baseline=", cleaned)
+    cleaned = re.sub(r"\bclassName=", "class=", cleaned)
+
+    try:
+        root = ET.fromstring(cleaned)
+        changed = False
+        for parent in root.iter():
+            for child in list(parent):
+                tag_name = child.tag.split("}")[-1].lower()
+                if tag_name == "div":
+                    label = "".join(child.itertext()).strip()
+                    text_el = ET.Element("text")
+                    text_el.set("x", "50%")
+                    text_el.set("y", "56%")
+                    text_el.set("dominant-baseline", "middle")
+                    text_el.set("text-anchor", "middle")
+                    text_el.set("fill", "currentColor")
+                    text_el.set("font-size", "13")
+                    text_el.text = label
+                    idx = list(parent).index(child)
+                    parent.remove(child)
+                    parent.insert(idx, text_el)
+                    changed = True
+        if changed:
+            ET.register_namespace("", "http://www.w3.org/2000/svg")
+            serialized = ET.tostring(root, encoding="unicode")
+            return re.sub(r'\s+xmlns="http://www\.w3\.org/2000/svg"', "", serialized, count=1)
+    except ET.ParseError:
+        pass
+
+    return re.sub(
+        r"<div[^>]*>(.*?)</div>",
+        r'<text x="50%" y="56%" dominant-baseline="middle" text-anchor="middle" fill="currentColor" font-size="13">\1</text>',
+        cleaned,
+        flags=re.DOTALL | re.IGNORECASE,
+    )
+
+
+def normalize_svg_markup(text: str) -> str:
+    return re.sub(
+        r"<svg\b[^>]*>.*?</svg>",
+        lambda m: _fix_single_svg_block(m.group(0)),
+        text,
+        flags=re.DOTALL | re.IGNORECASE,
+    )
 
 
 def translate_text(text: str, dest_lang_code: str) -> str:
@@ -755,6 +802,13 @@ def build_html_document(
             body *, p, span, h1, h2, h3, h4, h5, h6, li, td, th, strong, b, em, div, footer {{
                 color: {text_color} !important;
                 font-family: {chosen_font} !important;
+            }}
+            svg, svg text {{
+                color: {text_color} !important;
+                fill: currentColor;
+            }}
+            svg rect, svg path, svg circle, svg ellipse, svg polygon, svg polyline, svg line {{
+                stroke: currentColor;
             }}
             h1, h2, h3, h4 {{ font-weight: bold; margin-top: 24px; margin-bottom: 12px; }}
             p {{ margin-top: 0; margin-bottom: {paragraph_spacing}px; }}
