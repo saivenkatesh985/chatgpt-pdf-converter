@@ -1,4 +1,5 @@
 import datetime
+import html
 import os
 import re
 import tempfile
@@ -235,12 +236,28 @@ def strip_quiz_dsl(text: str) -> str:
     return text
 
 
+def _extract_svg_center(svg_markup: str) -> tuple[str, str]:
+    viewbox_match = re.search(
+        r'viewBox=["\']\s*[-+]?\d*\.?\d+\s+[-+]?\d*\.?\d+\s+([-+]?\d*\.?\d+)\s+([-+]?\d*\.?\d+)\s*["\']',
+        svg_markup,
+        flags=re.IGNORECASE,
+    )
+    if viewbox_match:
+        w = float(viewbox_match.group(1))
+        h = float(viewbox_match.group(2))
+        return f"{w / 2:g}", f"{h * 0.56:g}"
+    return "50%", "56%"
+
+
 def _fix_single_svg_block(svg_markup: str) -> str:
-    cleaned = re.sub(r"\bstrokeWidth=", "stroke-width=", svg_markup)
+    cleaned = html.unescape(svg_markup)
+    cleaned = re.sub(r"\bstrokeWidth=", "stroke-width=", cleaned)
     cleaned = re.sub(r"\btextAnchor=", "text-anchor=", cleaned)
     cleaned = re.sub(r"\bfontSize=", "font-size=", cleaned)
     cleaned = re.sub(r"\bdominantBaseline=", "dominant-baseline=", cleaned)
     cleaned = re.sub(r"\bclassName=", "class=", cleaned)
+
+    cx, cy = _extract_svg_center(cleaned)
 
     try:
         root = ET.fromstring(cleaned)
@@ -251,8 +268,8 @@ def _fix_single_svg_block(svg_markup: str) -> str:
                 if tag_name == "div":
                     label = "".join(child.itertext()).strip()
                     text_el = ET.Element("text")
-                    text_el.set("x", "50%")
-                    text_el.set("y", "56%")
+                    text_el.set("x", cx)
+                    text_el.set("y", cy)
                     text_el.set("dominant-baseline", "middle")
                     text_el.set("text-anchor", "middle")
                     text_el.set("fill", "currentColor")
@@ -271,19 +288,49 @@ def _fix_single_svg_block(svg_markup: str) -> str:
 
     return re.sub(
         r"<div[^>]*>(.*?)</div>",
-        r'<text x="50%" y="56%" dominant-baseline="middle" text-anchor="middle" fill="currentColor" font-size="13">\1</text>',
+        rf'<text x="{cx}" y="{cy}" dominant-baseline="middle" text-anchor="middle" fill="currentColor" font-size="13">\1</text>',
         cleaned,
         flags=re.DOTALL | re.IGNORECASE,
     )
 
 
+def unwrap_svg_fences_and_entities(text: str) -> str:
+    # Unwrap fenced ```svg / ```html blocks that contain <svg>
+    text = re.sub(
+        r"```(?:svg|html|xml)?\s*(<svg\b[\s\S]*?</svg>)\s*```",
+        r"\1",
+        text,
+        flags=re.IGNORECASE,
+    )
+    # Unescape HTML-encoded <svg>...</svg> blocks
+    text = re.sub(
+        r"&lt;svg\b[\s\S]*?&lt;/svg&gt;",
+        lambda m: html.unescape(m.group(0)),
+        text,
+        flags=re.IGNORECASE,
+    )
+    return text
+
+
 def normalize_svg_markup(text: str) -> str:
+    text = unwrap_svg_fences_and_entities(text)
     return re.sub(
         r"<svg\b[^>]*>.*?</svg>",
         lambda m: _fix_single_svg_block(m.group(0)),
         text,
         flags=re.DOTALL | re.IGNORECASE,
     )
+
+
+def normalize_rendered_html_svgs(rendered_html: str) -> str:
+    # Handle <pre><code>&lt;svg...&lt;/svg&gt;</code></pre> produced by Markdown
+    rendered_html = re.sub(
+        r"<pre><code[^>]*>\s*(&lt;svg\b[\s\S]*?&lt;/svg&gt;)\s*</code></pre>",
+        lambda m: normalize_svg_markup(html.unescape(m.group(1))),
+        rendered_html,
+        flags=re.IGNORECASE,
+    )
+    return normalize_svg_markup(rendered_html)
 
 
 def translate_text(text: str, dest_lang_code: str) -> str:
@@ -431,6 +478,7 @@ def scrape_single_chat(url: str, apply_filter: bool, target_lang: str = None) ->
                             formatted_html = markdown.markdown(
                                 parsed_text, extensions=["fenced_code", "tables"]
                             )
+                            formatted_html = normalize_rendered_html_svgs(formatted_html)
                             msg_id = f"{role_label}: {text_content[:60]}..."
                             messages.append({
                                 "id": msg_id,
@@ -711,6 +759,7 @@ def build_html_document(
             '''
         for msg in messages:
             role = msg["role"]
+            msg_html = normalize_rendered_html_svgs(msg["html"])
             if global_msg_idx in injected_notes_dict and injected_notes_dict[global_msg_idx].strip():
                 note_content = injected_notes_dict[global_msg_idx]
                 document_body_html += f'''
@@ -725,14 +774,14 @@ def build_html_document(
                     <div style="display: flex; justify-content: flex-end; margin: 16px 0;">
                         <div style="background-color: {user_bg} !important; border: 1px solid {border_color}; padding: 14px 18px; max-width: 85%; border-radius: {chosen_radius} {chosen_radius} 0 {chosen_radius}; color: {user_text} !important; {box_shadow_css}">
                             <div style="font-size: 0.75em; font-weight: bold; margin-bottom: 4px; opacity: 0.8;">You</div>
-                            <div style="font-size: {font_size}; color: {user_text} !important;">{msg["html"]}</div>
+                            <div style="font-size: {font_size}; color: {user_text} !important;">{msg_html}</div>
                         </div>
                     </div>
                     '''
                 else:
                     document_body_html += f'''
                     <div style="background-color: {user_bg} !important; border-left: 4px solid {chosen_accent}; padding: 14px 18px; margin: 20px 0; border-radius: 0 {chosen_radius} {chosen_radius} 0; color: {user_text} !important; {box_shadow_css}">
-                        <div style="font-size: {font_size}; color: {user_text} !important;">{msg["html"]}</div>
+                        <div style="font-size: {font_size}; color: {user_text} !important;">{msg_html}</div>
                     </div>
                     {divider_html}
                     '''
@@ -742,14 +791,14 @@ def build_html_document(
                     <div style="display: flex; justify-content: flex-start; margin: 16px 0;">
                         <div style="background-color: {code_bg} !important; border: 1px solid {border_color}; padding: 14px 18px; max-width: 85%; border-radius: {chosen_radius} {chosen_radius} {chosen_radius} 0; color: {text_color} !important; {box_shadow_css}">
                             <div style="font-size: 0.75em; font-weight: bold; margin-bottom: 4px; color: {chosen_accent};">ChatGPT</div>
-                            <div style="font-size: {font_size}; color: {text_color} !important;">{msg["html"]}</div>
+                            <div style="font-size: {font_size}; color: {text_color} !important;">{msg_html}</div>
                         </div>
                     </div>
                     '''
                 else:
                     document_body_html += f'''
                     <div style="margin: 20px 0; color: {text_color} !important; font-size: {font_size};">
-                        {msg["html"]}
+                        {msg_html}
                     </div>
                     {divider_html}
                     '''
