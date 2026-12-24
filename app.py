@@ -211,6 +211,7 @@ if "injected_notes" not in st.session_state:
 # --- HELPER FUNCTIONS ---
 def clean_assistant_text(text: str) -> str:
     text = re.sub(r".*?", "", text)
+    text = re.sub(r"\n+Exported by ChatGPT(?:\s+Studio(?:\s+Pro)?)?.*$", "", text, flags=re.IGNORECASE)
     pattern = re.compile(
         r"\n+(?:If you want, I can:|Would you like me to:|Let me know if you).*$",
         re.DOTALL | re.IGNORECASE,
@@ -234,6 +235,36 @@ def strip_quiz_dsl(text: str) -> str:
         flags=re.DOTALL | re.IGNORECASE,
     )
     return text
+
+
+def render_mn_junction_diagram(text: str) -> str:
+    pattern = re.compile(
+        r"\*\*STUDENT TABLE\*\*[\s\S]*?\*\*STUDENT_COURSE TABLE\*\*[\s\S]*?\*\*COURSE TABLE\*\*[^\n]*",
+        re.IGNORECASE,
+    )
+    if not pattern.search(text):
+        return text
+
+    diagram_html = """
+<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:12px;margin:18px 0;padding:16px;border:1px solid currentColor;border-radius:10px;">
+  <div style="min-width:190px;padding:12px;border:2px solid currentColor;border-radius:8px;text-align:center;">
+    <div style="font-weight:700;margin-bottom:6px;">STUDENT</div>
+    <div>Student_ID (PK), Name</div>
+  </div>
+  <div style="font-weight:700;text-align:center;">1 ──▶ M<br/><span style="font-size:0.8em;">FK: Student_ID</span></div>
+  <div style="min-width:220px;padding:12px;border:2px double currentColor;border-radius:8px;text-align:center;">
+    <div style="font-weight:700;margin-bottom:6px;">STUDENT_COURSE</div>
+    <div>Student_ID (PK, FK)<br/>Course_ID (PK, FK)</div>
+    <div style="margin-top:6px;"><span style="display:inline-block;padding:2px 8px;border-radius:999px;font-size:0.8em;font-weight:600;border:1px solid currentColor;">Composite Primary Key</span></div>
+  </div>
+  <div style="font-weight:700;text-align:center;">M ◀── 1<br/><span style="font-size:0.8em;">FK: Course_ID</span></div>
+  <div style="min-width:190px;padding:12px;border:2px solid currentColor;border-radius:8px;text-align:center;">
+    <div style="font-weight:700;margin-bottom:6px;">COURSE</div>
+    <div>Course_ID (PK), Course_Name</div>
+  </div>
+</div>
+"""
+    return pattern.sub(diagram_html.strip(), text, count=1)
 
 
 def _extract_svg_center(svg_markup: str) -> tuple[str, str]:
@@ -415,6 +446,7 @@ def parse_math_expression_blocks(text: str) -> str:
 
 
 def parse_custom_tags_and_flowcharts(text: str) -> str:
+    text = render_mn_junction_diagram(text)
     text = strip_quiz_dsl(text)
     text = normalize_svg_markup(text)
     text = parse_math_expression_blocks(text)
