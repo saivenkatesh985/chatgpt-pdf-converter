@@ -262,35 +262,56 @@ def _fix_single_svg_block(svg_markup: str) -> str:
     try:
         root = ET.fromstring(cleaned)
         changed = False
+        rects = [el for el in root.iter() if el.tag.split("}")[-1].lower() == "rect"]
+        for rect in rects:
+            rect.set("fill", "none")
+            rect.set("stroke", "currentColor")
+            sw = rect.get("stroke-width")
+            try:
+                if sw is None or float(sw) < 2.0:
+                    rect.set("stroke-width", "2")
+                    changed = True
+            except ValueError:
+                rect.set("stroke-width", "2")
+                changed = True
+
+        div_entries = []
         for parent in root.iter():
-            tag_parent = parent.tag.split("}")[-1].lower()
-            if tag_parent == "rect":
-                parent.set("fill", "none")
-                parent.set("stroke", "currentColor")
-                sw = parent.get("stroke-width")
-                try:
-                    if sw is None or float(sw) < 2.0:
-                        parent.set("stroke-width", "2")
-                        changed = True
-                except ValueError:
-                    parent.set("stroke-width", "2")
-                    changed = True
             for child in list(parent):
-                tag_name = child.tag.split("}")[-1].lower()
-                if tag_name == "div":
+                if child.tag.split("}")[-1].lower() == "div":
                     label = "".join(child.itertext()).strip()
-                    text_el = ET.Element("text")
-                    text_el.set("x", cx)
-                    text_el.set("y", cy)
-                    text_el.set("dominant-baseline", "middle")
-                    text_el.set("text-anchor", "middle")
-                    text_el.set("fill", "currentColor")
-                    text_el.set("font-size", "13")
-                    text_el.text = label
-                    idx = list(parent).index(child)
-                    parent.remove(child)
-                    parent.insert(idx, text_el)
-                    changed = True
+                    div_entries.append((parent, child, label))
+
+        if div_entries:
+            if len(div_entries) >= 3 and len(rects) >= 2:
+                slots = [
+                    ("16%", cy, "12"),
+                    ("50%", "22%", "11"),
+                    ("84%", cy, "12"),
+                ]
+            elif len(div_entries) == 2 and len(rects) >= 2:
+                slots = [
+                    ("16%", cy, "12"),
+                    ("84%", cy, "12"),
+                ]
+            else:
+                slots = [(cx, cy, "13")] * len(div_entries)
+
+            for (parent, child, label), (sx, sy, sfont) in zip(div_entries, slots):
+                text_el = ET.Element("text")
+                text_el.set("x", sx)
+                text_el.set("y", sy)
+                text_el.set("dominant-baseline", "middle")
+                text_el.set("text-anchor", "middle")
+                text_el.set("fill", "currentColor")
+                text_el.set("font-size", sfont)
+                text_el.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+                text_el.text = label
+                pos = list(parent).index(child)
+                parent.remove(child)
+                parent.insert(pos, text_el)
+                changed = True
+
         if changed:
             ET.register_namespace("", "http://www.w3.org/2000/svg")
             serialized = ET.tostring(root, encoding="unicode")
@@ -300,12 +321,11 @@ def _fix_single_svg_block(svg_markup: str) -> str:
 
     fallback = re.sub(
         r"<div[^>]*>(.*?)</div>",
-        rf'<text x="{cx}" y="{cy}" dominant-baseline="middle" text-anchor="middle" fill="currentColor" font-size="13">\1</text>',
+        rf'<text x="{cx}" y="{cy}" dominant-baseline="middle" text-anchor="middle" fill="currentColor" font-size="13" xml:space="preserve">\1</text>',
         cleaned,
         flags=re.DOTALL | re.IGNORECASE,
     )
-    fallback = re.sub(r'<rect([^>]*?)fill="[^"]*"', r'<rect\1fill="none"', fallback, flags=re.IGNORECASE)
-    return fallback
+    return re.sub(r'<rect([^>]*?)fill="[^"]*"', r'<rect\1fill="none"', fallback, flags=re.IGNORECASE)
 
 
 def unwrap_svg_fences_and_entities(text: str) -> str:
