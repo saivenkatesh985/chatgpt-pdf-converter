@@ -217,7 +217,6 @@ def clean_assistant_text(text: str) -> str:
 
 
 def strip_quiz_dsl(text: str) -> str:
-    # Remove embedded DSL state blocks and control directives that leak into exports
     text = re.sub(r"\{@body[\s\S]*?(?=\n(?:simple|prepare google form|script|#|$))", "", text)
     text = re.sub(r"\{(?:#each|/each|#if|:else|/if)[^}]*\}", "", text)
     text = re.sub(
@@ -225,6 +224,17 @@ def strip_quiz_dsl(text: str) -> str:
         "",
         text,
         flags=re.IGNORECASE,
+    )
+    return text
+
+
+def normalize_svg_markup(text: str) -> str:
+    text = re.sub(r"\bstrokeWidth=", "stroke-width=", text)
+    text = re.sub(
+        r"(<svg\b[^>]*>.*?)<div[^>]*>(.*?)</div>(.*?</svg>)",
+        r'\1<text x="50%" y="55%" dominant-baseline="middle" text-anchor="middle" fill="currentColor">\2</text>\3',
+        text,
+        flags=re.DOTALL | re.IGNORECASE,
     )
     return text
 
@@ -265,6 +275,7 @@ def parse_math_expression_blocks(text: str) -> str:
 
 def parse_custom_tags_and_flowcharts(text: str) -> str:
     text = strip_quiz_dsl(text)
+    text = normalize_svg_markup(text)
     text = parse_math_expression_blocks(text)
     text = re.sub(
         r"<icon[^>]*/>",
